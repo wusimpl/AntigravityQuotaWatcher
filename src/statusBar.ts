@@ -21,6 +21,7 @@ export class StatusBarService {
 
   private isQuickRefreshing: boolean = false;
   private refreshStartTime: number = 0;
+  private pendingDisplay?: ReturnType<typeof setTimeout>;
   private readonly minRefreshDuration: number = 1000;
 
   /** 缓存最后一次的配额快照 */
@@ -50,25 +51,30 @@ export class StatusBarService {
     this.displayStyle = displayStyle;
   }
 
+  private endQuickRefresh(): void {
+    clearTimeout(this.pendingDisplay);
+    this.pendingDisplay = undefined;
+    this.isQuickRefreshing = false;
+    this.refreshStartTime = 0;
+  }
+
   updateDisplay(snapshot: QuotaSnapshot): void {
+    // Only defer the paint. A stale notification may need the new snapshot immediately.
+    this.lastSnapshot = snapshot;
     // Check if we need to wait for the minimum animation duration
     if (this.isQuickRefreshing && this.refreshStartTime > 0) {
       const elapsed = Date.now() - this.refreshStartTime;
       if (elapsed < this.minRefreshDuration) {
         const remaining = this.minRefreshDuration - elapsed;
-        setTimeout(() => {
+        clearTimeout(this.pendingDisplay);
+        this.pendingDisplay = setTimeout(() => {
           this.updateDisplay(snapshot);
         }, remaining);
         return;
       }
     }
 
-    // 保存最后的快照
-    this.lastSnapshot = snapshot;
-
-    // 清除刷新状态
-    this.isQuickRefreshing = false;
-    this.refreshStartTime = 0;
+    this.endQuickRefresh();
     // 设置为快速刷新命令,允许用户点击立即刷新
     this.statusBarItem.command = 'antigravity-quota-watcher.quickRefreshQuota';
 
@@ -371,6 +377,7 @@ export class StatusBarService {
   }
 
   showDetecting(): void {
+    this.endQuickRefresh();
     this.statusBarItem.text = this.localizationService.t('status.detecting');
     this.statusBarItem.backgroundColor = undefined;
     this.statusBarItem.tooltip = this.localizationService.t('status.detecting');
@@ -378,6 +385,7 @@ export class StatusBarService {
   }
 
   showInitializing(): void {
+    this.endQuickRefresh();
     this.statusBarItem.text = this.localizationService.t('status.initializing');
     this.statusBarItem.backgroundColor = undefined;
     this.statusBarItem.tooltip = this.localizationService.t('status.initializing');
@@ -385,6 +393,7 @@ export class StatusBarService {
   }
 
   showFetching(): void {
+    this.endQuickRefresh();
     this.statusBarItem.text = this.localizationService.t('status.fetching');
     this.statusBarItem.backgroundColor = undefined;
     this.statusBarItem.tooltip = this.localizationService.t('status.fetching');
@@ -392,6 +401,7 @@ export class StatusBarService {
   }
 
   showRetrying(currentRetry: number, maxRetries: number): void {
+    this.endQuickRefresh();
     this.statusBarItem.text = this.localizationService.t('status.retrying', { current: currentRetry, max: maxRetries });
     this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     this.statusBarItem.tooltip = this.localizationService.t('status.retrying', { current: currentRetry, max: maxRetries });
@@ -399,6 +409,7 @@ export class StatusBarService {
   }
 
   showError(message: string): void {
+    this.endQuickRefresh();
     this.statusBarItem.text = this.localizationService.t('status.error');
     this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
     this.statusBarItem.tooltip = `${message}\n\n${this.localizationService.t('tooltip.clickToRetry')}`;
@@ -408,16 +419,14 @@ export class StatusBarService {
   }
 
   clearError(): void {
-    this.statusBarItem.text = this.localizationService.t('status.fetching');
-    this.statusBarItem.backgroundColor = undefined;
-    this.statusBarItem.tooltip = this.localizationService.t('status.fetching');
-    this.statusBarItem.show();
+    this.showFetching();
   }
 
   /**
    * 显示未登录状态 (GOOGLE_API 方式)
    */
   showNotLoggedIn(): void {
+    this.endQuickRefresh();
     this.statusBarItem.text = this.localizationService.t('status.notLoggedIn');
     this.statusBarItem.backgroundColor = undefined;
     this.statusBarItem.tooltip = this.localizationService.t('tooltip.clickToLogin');
@@ -429,6 +438,7 @@ export class StatusBarService {
    * 显示登录中状态 (GOOGLE_API 方式)
    */
   showLoggingIn(): void {
+    this.endQuickRefresh();
     this.statusBarItem.text = this.localizationService.t('status.loggingIn');
     this.statusBarItem.backgroundColor = undefined;
     this.statusBarItem.tooltip = this.localizationService.t('status.loggingIn');
@@ -440,6 +450,7 @@ export class StatusBarService {
    * 显示登录过期状态 (GOOGLE_API 方式)
    */
   showLoginExpired(): void {
+    this.endQuickRefresh();
     this.statusBarItem.text = this.localizationService.t('status.loginExpired');
     this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     this.statusBarItem.tooltip = this.localizationService.t('tooltip.clickToRelogin');
@@ -454,9 +465,7 @@ export class StatusBarService {
   showStale(): void {
     // 如果正在刷新中，先恢复到上次的配额显示
     if (this.isQuickRefreshing && this.lastSnapshot) {
-      // 清除刷新状态
-      this.isQuickRefreshing = false;
-      this.refreshStartTime = 0;
+      this.endQuickRefresh();
       // 恢复配额显示（不触发 updateDisplay 以避免递归）
       this.rebuildDisplayFromSnapshot(this.lastSnapshot);
     }
@@ -577,10 +586,12 @@ export class StatusBarService {
   }
 
   hide(): void {
+    this.endQuickRefresh();
     this.statusBarItem.hide();
   }
 
   dispose(): void {
+    this.endQuickRefresh();
     this.statusBarItem.dispose();
   }
 }
